@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tibica-cdk"
+version = "0.1.0"
+description = "Platform concerns for Tibica CDK apps: Revenue Measurement tags and Lambda observability, as CDK Aspects."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "aws-cdk-lib>=2.114.0,<3",
+    "constructs>=10.0.0,<11",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools]
+packages = ["tibica_cdk"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.black]
+line-length = 120

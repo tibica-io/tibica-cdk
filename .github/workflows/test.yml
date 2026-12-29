@@ -1,0 +1,26 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest version an app pins today (cloud-site, cloud-webpages) and the newest.
+        cdk: ["2.114.0", "latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          pip install -e ".[test]"
+          if [ "${{ matrix.cdk }}" != "latest" ]; then pip install "aws-cdk-lib==${{ matrix.cdk }}"; else pip install -U aws-cdk-lib; fi
+      - name: Test
+        run: python -m pytest -q
