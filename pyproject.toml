@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=7"]
+test = ["pytest>=7", "boto3"]
 
 [tool.setuptools]
 packages = ["tibica_cdk", "tibica_cdk.legacy_tags", "tibica_cdk.legacy_tags.runtime"]
