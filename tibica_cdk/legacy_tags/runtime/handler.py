@@ -32,6 +32,11 @@ _CONFIG = Config(retries={"max_attempts": 8, "mode": "adaptive"})
 SAFETY_MARGIN_SECONDS = 90
 
 
+# CloudFormation IAM types the cleanup can touch, keyed to clean_iam's list keys.
+# A ManagedPolicy's physical ID is its ARN, which is what list_policies returns too.
+_IAM_STACK_TYPES = {"AWS::IAM::User": "Users", "AWS::IAM::Role": "Roles", "AWS::IAM::ManagedPolicy": "Policies"}
+
+
 class Budget:
     def __init__(self, deadline: float):
         self.deadline = deadline
@@ -61,8 +66,9 @@ def own_stack_resources(region: str, own_stack: str) -> tuple:
                 if summary["ResourceType"] == "AWS::CloudFormation::Stack" and physical_id:
                     # The physical ID of a nested stack is its stack ID (an ARN); the name is its second-to-last part.
                     pending.append(physical_id.split("/")[-2] if physical_id.startswith("arn:") else physical_id)
-                elif summary["ResourceType"].startswith("AWS::IAM::") and physical_id:
-                    iam_ids.add(physical_id)
+                elif summary["ResourceType"] in _IAM_STACK_TYPES and physical_id:
+                    # IAM names are unique only within a type, so the type is part of the key.
+                    iam_ids.add(f"{_IAM_STACK_TYPES[summary['ResourceType']]}:{physical_id}")
     return stacks, iam_ids
 
 
@@ -131,7 +137,7 @@ def clean_iam(legacy_keys, match, replacement, owned_ids=frozenset(), budget=Non
                 if budget is not None and budget.exhausted:
                     return {"region": "iam", "cleaned": cleaned, "failed": failed, "incomplete": True}
                 name = item[name_field]
-                if name in owned_ids:
+                if f"{list_key}:{name}" in owned_ids:
                     continue  # the app's own stack; CloudFormation handles it
                 try:
                     tag_list = getattr(iam, tags_call)(**{arg: name}).get("Tags", [])

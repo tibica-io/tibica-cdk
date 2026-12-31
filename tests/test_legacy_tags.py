@@ -61,6 +61,7 @@ class FakeCfn:
                 "PhysicalResourceId": "arn:aws:cloudformation:eu-west-1:1:stack/tibica-cloud-git-c1-Nested-ABC/uuid",
             },
             {"ResourceType": "AWS::IAM::Role", "PhysicalResourceId": "stack-role"},
+            {"ResourceType": "AWS::IAM::Group", "PhysicalResourceId": "u-legacy"},
         ],
         "tibica-cloud-git-c1-Nested-ABC": [],
     }
@@ -229,7 +230,7 @@ def test_iam_users_cleaned_only_when_matching():
     original = handler.boto3.client
     handler.boto3.client = lambda *a, **k: fake
     try:
-        report = handler.clean_iam(["aws-apn-id"], MATCH, NEW, owned_ids={"stack-role"})
+        report = handler.clean_iam(["aws-apn-id"], MATCH, NEW, owned_ids={"Roles:stack-role", "Groups:u-legacy"})
     finally:
         handler.boto3.client = original
     assert report["cleaned"] == ["Users:u-legacy", "Roles:runtime-role"]
@@ -244,4 +245,4 @@ def test_own_stack_listing():
     finally:
         handler.boto3.client = original
     assert stacks == {"tibica-cloud-git-c1", "tibica-cloud-git-c1-Nested-ABC"}
-    assert iam_ids == {"stack-role"}
+    assert iam_ids == {"Roles:stack-role"}  # a group of the same name as a user is not a user
