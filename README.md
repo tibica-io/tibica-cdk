@@ -59,6 +59,32 @@ environment would exceed Lambda's 4 KB limit. Pass `runtime_env_skip_paths` to
 exclude functions, or `runtime_env=False` for an app that creates nothing at
 runtime.
 
+## Removing legacy tags from runtime resources
+
+CloudFormation drops a tag from the app's own stack once the template stops adding
+it. Resources the app created at runtime keep it. `LegacyTagCleanup` removes legacy
+keys from them on the app's next update, and adds the current platform tags first:
+
+```python
+from tibica_cdk import LegacyTagCleanup
+
+LegacyTagCleanup(
+    root_stack,
+    "LegacyTagCleanup",
+    match_tags={"tibica-customer": config.CUSTOMER_ID, "tibica-application": config.SERVICE_NAME},
+    include_iam=True,  # only for apps that create IAM users, roles or policies
+)
+```
+
+- Touches only resources carrying every `match_tags` pair, and only the legacy keys
+  (default `aws-apn-id`).
+- Searches the stack's region and `us-east-1`, with the Resource Groups Tagging API,
+  plus IAM users, roles and customer-managed policies when `include_iam` is set.
+- Leaves resources of the app's own stack to CloudFormation.
+- Runs once per install, on create and whenever its properties change. Bump
+  `version` to run it again.
+- Never fails the deploy. What it cleaned or could not clean is in its function's log.
+
 ## Observability settings
 
 `observability_settings` passes app-specific values when the Aspect is built from

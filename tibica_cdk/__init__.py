@@ -25,6 +25,7 @@ from typing import Dict, Iterable, List, Mapping, Optional
 from aws_cdk import Annotations, Aspects, Tags
 from constructs import IConstruct
 
+from tibica_cdk.legacy_tags import LEGACY_APN_KEY, LegacyTagCleanup
 from tibica_cdk.observability import ObservabilityAspect
 from tibica_cdk.platform_env import PLATFORM_TAGS_ENV, PlatformEnvAspect, decode_tags, encode_tags
 from tibica_cdk.revenue_measurement import (
@@ -35,6 +36,8 @@ from tibica_cdk.revenue_measurement import (
 
 __all__ = [
     "apply_platform_aspects",
+    "LegacyTagCleanup",
+    "LEGACY_APN_KEY",
     "observability_from_env",
     "platform_tags",
     "PlatformReport",
