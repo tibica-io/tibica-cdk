@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tibica-cdk"
-version = "0.1.0"
+version = "0.2.0"
 description = "Platform concerns for Tibica CDK apps: Revenue Measurement tags and Lambda observability, as CDK Aspects."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -17,7 +17,7 @@ dependencies = [
 test = ["pytest>=7"]
 
 [tool.setuptools]
-packages = ["tibica_cdk"]
+packages = ["tibica_cdk", "tibica_cdk.legacy_tags", "tibica_cdk.legacy_tags.runtime"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
