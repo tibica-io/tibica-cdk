@@ -66,6 +66,7 @@ _TAG_ACTIONS = [
     "states:TagResource",
     "states:UntagResource",
 ]
+_STACK_ACTIONS = ["cloudformation:ListStackResources"]
 _IAM_ACTIONS = [
     "iam:ListUsers",
     "iam:ListRoles",
@@ -121,7 +122,8 @@ class LegacyTagCleanup(Construct):
 
         self.function = lambda_.Function(
             self,
-            "Handler",
+            # A distinctive id: observability names a function's service after its construct id.
+            "TibicaLegacyTagCleanupFunction",
             runtime=lambda_.Runtime.PYTHON_3_12,
             handler="handler.on_event",
             code=lambda_.Code.from_asset(_RUNTIME_DIR),
@@ -130,6 +132,7 @@ class LegacyTagCleanup(Construct):
             description="Removes legacy tag keys from resources the app created at runtime",
         )
         self.function.add_to_role_policy(iam.PolicyStatement(actions=_TAG_ACTIONS, resources=["*"]))
+        self.function.add_to_role_policy(iam.PolicyStatement(actions=_STACK_ACTIONS, resources=["*"]))
         if include_iam:
             self.function.add_to_role_policy(iam.PolicyStatement(actions=_IAM_ACTIONS, resources=["*"]))
 
@@ -146,6 +149,7 @@ class LegacyTagCleanup(Construct):
                 "ReplacementTags": dict(replacement_tags),
                 "Regions": list(regions),
                 "OwnStack": stack.stack_name,
+                "StackRegion": stack.region,
                 "IncludeIam": "true" if include_iam else "false",
             },
         )

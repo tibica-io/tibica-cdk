@@ -51,10 +51,39 @@ def test_match_tags_required():
         LegacyTagCleanup(stack, "x", match_tags={})
 
 
+class FakeCfn:
+    """The app's stack, with one nested stack and one IAM role."""
+
+    STACKS = {
+        "tibica-cloud-git-c1": [
+            {
+                "ResourceType": "AWS::CloudFormation::Stack",
+                "PhysicalResourceId": "arn:aws:cloudformation:eu-west-1:1:stack/tibica-cloud-git-c1-Nested-ABC/uuid",
+            },
+            {"ResourceType": "AWS::IAM::Role", "PhysicalResourceId": "stack-role"},
+        ],
+        "tibica-cloud-git-c1-Nested-ABC": [],
+    }
+
+    def get_paginator(self, _name):
+        stacks = self.STACKS
+
+        class Paginator:
+            def paginate(self, StackName):
+                return [{"StackResourceSummaries": stacks[StackName]}]
+
+        return Paginator()
+
+
+def route(**clients):
+    return lambda service, *a, **k: clients.get(service) or pytest.fail(f"unexpected client {service}")
+
+
 class FakeTagging:
-    def __init__(self, resources, fail=()):
+    def __init__(self, resources, fail=(), tag_fail=()):
         self.resources = resources  # arn -> tags dict
         self.fail = set(fail)
+        self.tag_fail = set(tag_fail)
         self.untagged, self.tagged = [], []
 
     def get_paginator(self, _name):
@@ -74,8 +103,8 @@ class FakeTagging:
         return Paginator()
 
     def tag_resources(self, ResourceARNList, Tags):
-        self.tagged += ResourceARNList
-        return {"FailedResourcesMap": {}}
+        self.tagged += [arn for arn in ResourceARNList if arn not in self.tag_fail]
+        return {"FailedResourcesMap": {arn: {"ErrorCode": "x"} for arn in ResourceARNList if arn in self.tag_fail}}
 
     def untag_resources(self, ResourceARNList, TagKeys):
         self.untagged += [arn for arn in ResourceARNList if arn not in self.fail]
@@ -102,24 +131,30 @@ def test_cleans_only_this_apps_runtime_resources(monkeypatch):
             "arn:repo": legacy,
             "arn:other-customer": {**legacy, "tibica-customer": "c2"},
             "arn:in-own-stack": {**legacy, "aws:cloudformation:stack-name": "tibica-cloud-git-c1"},
+            "arn:in-nested-stack": {**legacy, "aws:cloudformation:stack-name": "tibica-cloud-git-c1-Nested-ABC"},
+            "arn:in-site-stack": {**legacy, "aws:cloudformation:stack-name": "tibica-site-example"},
+            "arn:tag-fails": legacy,
             "arn:no-legacy": dict(MATCH),
             "arn:fails": legacy,
         },
         fail=["arn:fails"],
+        tag_fail=["arn:tag-fails"],
     )
-    monkeypatch.setattr(handler.boto3, "client", lambda *a, **k: fake)
+    monkeypatch.setattr(handler.boto3, "client", route(resourcegroupstaggingapi=fake, cloudformation=FakeCfn()))
 
     reports = handler.clean(props())
 
     assert len(reports) == 1  # duplicate regions searched once
-    assert reports[0]["cleaned"] == ["arn:repo"]
-    assert set(reports[0]["failed"]) == {"arn:fails"}
-    assert set(fake.tagged) == {"arn:repo", "arn:fails"}  # new tag goes on before the old one comes off
+    assert sorted(reports[0]["cleaned"]) == ["arn:in-site-stack", "arn:repo"]
+    assert set(reports[0]["failed"]) == {"arn:fails", "arn:tag-fails"}
+    assert set(fake.tagged) == {"arn:repo", "arn:in-site-stack", "arn:fails"}
+    # A resource that did not get the new tag keeps the old one.
+    assert "arn:tag-fails" not in fake.untagged
 
 
 def test_no_replacement_when_unlinked(monkeypatch):
     fake = FakeTagging({"arn:repo": {"aws-apn-id": "pc:x", **MATCH}})
-    monkeypatch.setattr(handler.boto3, "client", lambda *a, **k: fake)
+    monkeypatch.setattr(handler.boto3, "client", route(resourcegroupstaggingapi=fake, cloudformation=FakeCfn()))
     handler.clean(props(ReplacementTags={}))
     assert fake.tagged == [] and fake.untagged == ["arn:repo"]
 
@@ -131,6 +166,13 @@ def test_errors_never_fail_the_deploy(monkeypatch):
     monkeypatch.setattr(handler.boto3, "client", boom)
     result = handler.on_event({"RequestType": "Update", "ResourceProperties": props(IncludeIam="true")}, None)
     assert result["Data"]["Cleaned"] == "0"
+
+
+def test_out_of_time_stops_without_failing(monkeypatch):
+    fake = FakeTagging({"arn:repo": {"aws-apn-id": "pc:x", **MATCH}})
+    monkeypatch.setattr(handler.boto3, "client", route(resourcegroupstaggingapi=fake, cloudformation=FakeCfn()))
+    reports = handler.clean(props(), handler.Budget(0))
+    assert reports[0]["incomplete"] is True and fake.untagged == []
 
 
 def test_delete_does_nothing(monkeypatch):
@@ -145,11 +187,15 @@ class FakeIam:
             "u-legacy": [{"Key": "aws-apn-id", "Value": "pc:x"}] + [{"Key": k, "Value": v} for k, v in MATCH.items()],
             "u-foreign": [{"Key": "aws-apn-id", "Value": "pc:x"}],
         }
+        self.role_tags = {
+            "stack-role": self.tags["u-legacy"],
+            "runtime-role": self.tags["u-legacy"],
+        }
 
     def get_paginator(self, name):
         data = {
             "list_users": [{"Users": [{"UserName": "u-legacy"}, {"UserName": "u-foreign"}]}],
-            "list_roles": [{"Roles": []}],
+            "list_roles": [{"Roles": [{"RoleName": "stack-role"}, {"RoleName": "runtime-role"}]}],
             "list_policies": [{"Policies": []}],
         }[name]
 
@@ -161,6 +207,15 @@ class FakeIam:
 
     def list_user_tags(self, UserName):
         return {"Tags": self.tags[UserName]}
+
+    def list_role_tags(self, RoleName):
+        return {"Tags": self.role_tags[RoleName]}
+
+    def tag_role(self, **kwargs):
+        self.calls.append(("tag", kwargs["RoleName"]))
+
+    def untag_role(self, **kwargs):
+        self.calls.append(("untag", kwargs["RoleName"], tuple(kwargs["TagKeys"])))
 
     def tag_user(self, **kwargs):
         self.calls.append(("tag", kwargs["UserName"]))
@@ -174,8 +229,19 @@ def test_iam_users_cleaned_only_when_matching():
     original = handler.boto3.client
     handler.boto3.client = lambda *a, **k: fake
     try:
-        report = handler.clean_iam(["aws-apn-id"], MATCH, NEW)
+        report = handler.clean_iam(["aws-apn-id"], MATCH, NEW, owned_ids={"stack-role"})
     finally:
         handler.boto3.client = original
-    assert report["cleaned"] == ["Users:u-legacy"]
-    assert fake.calls == [("tag", "u-legacy"), ("untag", "u-legacy", ("aws-apn-id",))]
+    assert report["cleaned"] == ["Users:u-legacy", "Roles:runtime-role"]
+    assert ("tag", "stack-role") not in fake.calls  # owned by the app's stack
+
+
+def test_own_stack_listing():
+    original = handler.boto3.client
+    handler.boto3.client = route(cloudformation=FakeCfn())
+    try:
+        stacks, iam_ids = handler.own_stack_resources("eu-west-1", "tibica-cloud-git-c1")
+    finally:
+        handler.boto3.client = original
+    assert stacks == {"tibica-cloud-git-c1", "tibica-cloud-git-c1-Nested-ABC"}
+    assert iam_ids == {"stack-role"}
